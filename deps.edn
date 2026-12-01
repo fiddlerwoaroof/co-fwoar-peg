@@ -1,0 +1,7 @@
+;; co.fwoar/peg — a small parsing expression grammar: patterns as data, matched at an index.
+;; Portable (.cljc): the JVM and ClojureScript read a pattern alike. No dependencies.
+;;
+;;   clojure -M:test -e "(require 'co.fwoar.peg-test) (clojure.test/run-tests 'co.fwoar.peg-test)"
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}}
+ :aliases {:test {:extra-paths ["test"]}}}
