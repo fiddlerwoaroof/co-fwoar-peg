@@ -134,3 +134,49 @@
       (is (= [] (says {:a [:alt [:cat "x" :a] ""]}))))
     (testing "a grammar that is not sound is not made"
       (is (thrown? #?(:clj Exception :cljs js/Error) (peg/grammar {:a [:cat :a "x"]}))))))
+
+(deftest a-place-a-rule-cannot-begin-is-passed-over
+  ;; a rule is not run where its first character cannot stand; what it matches
+  ;; is what it would have matched had it been run everywhere
+  (let [g (peg/grammar {:word    [:+ [:in ["a" "z"]]]
+                        :tag     [:cat "<" [:ci "PRE"] [:alt ">" :end]]
+                        :look    [:cat [:! "x"] :any]
+                        :maybe   [:cat [:? "a"] :end]
+                        :accent  [:cat [:in "é"] "t"]
+                        :other   [:cat [:not-in "a"] "b"]
+                        :nested  [:alt :word [:cat "(" :nested ")"]]})]
+    (is (nil? (peg/match g :word "Abc")))
+    (is (= 3 (:end (peg/match g :word "abc"))))
+    (is (nil? (peg/match g :word "abc" 3)) "at the end there is no character to begin with")
+    (is (= 5 (:end (peg/match g :tag "<pRe>"))))
+    (is (= 4 (:end (peg/match g :tag "<PRE"))))
+    (is (nil? (peg/match g :tag "pre>")))
+    (is (= 1 (:end (peg/match g :look "y"))) "a look says nothing of what is begun with")
+    (is (nil? (peg/match g :look "x")))
+    (is (= 0 (:end (peg/match g :maybe ""))) "a rule that may match nothing is tried anywhere")
+    (is (= 1 (:end (peg/match g :maybe "a"))))
+    (is (= 2 (:end (peg/match g :accent "ét"))) "a character beyond ASCII")
+    (is (= 2 (:end (peg/match g :other "éb"))))
+    (is (nil? (peg/match g :other "ab")))
+    (is (= 5 (:end (peg/match g :nested "((a))"))) "a rule that names itself")
+    (is (= {:start 3 :end 6 :caps {}} (peg/find g :word "12 abc 34")))
+    (is (= "12 [abc] 34 [d]" (peg/replace g :word "12 abc 34 d" (fn [{:keys [text]}] (str "[" text "]")))))
+    (is (= "12 34" (peg/replace g :word "12 34" (constantly "x"))) "nothing to replace: the text as it was")))
+
+(deftest a-run-of-single-characters
+  ;; a repetition of one character at a time — a class, any, a text of one
+  ;; character, a choice among them, a rule that is one — counts as any other
+  (let [m (fn [e s] (:end (peg/match (peg/grammar {:x e :sp [:in " \t"] :d [:alt [:in ["0" "9"]] "_"]}) :x s)))]
+    (is (= 3 (m [:* :any] "abc")))
+    (is (= 0 (m [:* :any] "")))
+    (is (= 2 (m [:repeat :any 1 2] "abc")))
+    (is (nil? (m [:repeat :any 4 nil] "abc")))
+    (is (= 2 (m [:* :sp] " \tx")) "through a rule")
+    (is (= 4 (m [:+ :d] "1_2_x")) "a choice of single characters")
+    (is (nil? (m [:+ :d] "x")))
+    (is (= 1 (m [:? "a"] "aa")))
+    (is (= 3 (m [:repeat "a" 0 3] "aaaa")))
+    (is (= 4 (m [:cat [:* [:not-in "]"]] "]"] "abc]")))
+    (is (= {:end 5 :caps {:k "ab" :v "cd"}}
+           (peg/match (peg/grammar {:x [:cat [:as :k [:+ [:in ["a" "z"]]]] "=" [:as :v [:* :any]]]}) :x "ab=cd"))
+        "what is kept around a run is kept")))

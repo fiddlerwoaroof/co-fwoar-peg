@@ -88,6 +88,17 @@ repetition the way a regular expression does. Say what should stop it:
 return: a rule that is not there, an expression that is not one, and a rule
 that could call itself without having consumed anything.
 
+## What matching costs
+
+A rule is not run where it cannot begin. `grammar` works out, for each rule,
+the characters it can begin with, and `match`, `find` and `replace` pass over
+a place whose character is not one of them — so asking of every line "is this a
+heading?" costs one look at the line's first character for most lines. A
+repetition of single characters (`[:* :any]`, `[:+ [:in …]]`, a choice among
+such, a rule that is one) is a plain loop over the text. Neither changes what
+matches. It matters most where there is no compiler behind the interpreter
+(JavaScriptCore inside an iOS app).
+
 ## Ideas
 
 - Recognise the lines of a file format (a header, a key and a value, a fence).
