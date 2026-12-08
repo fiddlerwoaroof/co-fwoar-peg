@@ -372,6 +372,23 @@
              (let [c (code s i)]
                (if (< c 128) #?(:clj (aget ^booleans table (int c)) :cljs (aget table c)) hi?)))))))
 
+(defn- keeping
+  "The rules that may keep something: one with an [:as …] in it, or that calls one
+  that may. A match of any other has no captures to gather."
+  [rules]
+  (let [all   (fn all [e] (cons e (mapcat all (sub-expressions e))))
+        parts (into {} (for [[r e] rules] [r (all e)]))]
+    (loop [known (set (for [[r es] parts :when (some #(and (vector? %) (= :as (first %))) es)] r))]
+      (let [more (into known (for [[r es] parts :when (some #(and (keyword? %) (known %)) es)] r))]
+        (if (= more known) known (recur more))))))
+
+;; A grammar ready to match with: `table` is rule name -> an array of the rule's
+;; function, its guard (or nil) and whether it may keep anything. It is a table of
+;; the host's (a rule is entered at every line and every character of a text, and
+;; finding it must cost next to nothing): by the keyword on the JVM, by the
+;; keyword's text in JavaScript.
+(deftype Grammar [table source])
+
 (defn grammar
   "A grammar ready to match with, from a map of rule name -> expression. Throws
   (ex-info, with the problems as :problems) when it is not sound: see `check`."
@@ -380,19 +397,33 @@
     (when (seq problems)
       (throw (ex-info (str "not a grammar: " (str/join "; " (map :message problems))) {:problems problems})))
     (let [compiled (volatile! {})
-          begins   (beginnings rules)]
+          begins   (beginnings rules)
+          keeps    (keeping rules)
+          table    #?(:clj (java.util.HashMap.) :cljs (js-obj))]
       (vreset! compiled (into {} (for [[r e] rules] [r (compile-expression rules compiled e)])))
-      ;; a rule as it is entered from outside: its function and its guard
-      {::rules (into {} (for [[r f] @compiled] [r (object-array [f (guard (get begins r))])]))
-       ::source rules})))
+      ;; a rule as it is entered from outside
+      (doseq [[r f] @compiled
+              :let [entered (object-array [f (guard (get begins r)) (contains? keeps r)])]]
+        #?(:clj (.put ^java.util.HashMap table r entered)
+           :cljs (unchecked-set table (.-fqn ^cljs.core/Keyword r) entered)))
+      (Grammar. table rules))))
 
 ;; -------------------------------------------------------------------- matching
 
 (defn- entry
-  "A rule as it is entered: an array of its function and its guard (or nil)."
+  "A rule as it is entered: an array of its function, its guard (or nil) and
+  whether it may keep anything."
   ^objects [g rule]
-  (or (get (::rules g) rule)
+  (or #?(:clj (.get ^java.util.HashMap (.-table ^Grammar g) rule)
+         :cljs (when (keyword? rule) (unchecked-get (.-table ^Grammar g) (.-fqn rule))))
       (throw (ex-info (str "no rule " (pr-str rule) " in this grammar") {:rule rule}))))
+
+(def ^:private kept-nothing
+  "The log of a rule that keeps nothing: read (an alternative marks where it
+  stood), never written, so every such match may share it."
+  (volatile! []))
+
+(def ^:private no-captures {})
 
 (defn- text
   "What is matched against, as a string."
@@ -413,9 +444,12 @@
   ([g rule s i]
    (let [e (entry g rule) s (text s) ok? (aget e 1)]
      (when (or (nil? ok?) (ok? s i))
-       (let [log (volatile! [])]
-         (when-let [end ((aget e 0) s i log)]
-           {:end end :caps (captures s @log)}))))))
+       (if (aget e 2)
+         (let [log (volatile! [])]
+           (when-let [end ((aget e 0) s i log)]
+             {:end end :caps (captures s @log)}))
+         (when-let [end ((aget e 0) s i kept-nothing)]
+           {:end end :caps no-captures}))))))
 
 (defn matches?
   "Does the rule match the whole of the text?"
