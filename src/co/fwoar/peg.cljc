@@ -372,6 +372,43 @@
              (let [c (code s i)]
                (if (< c 128) #?(:clj (aget ^booleans table (int c)) :cljs (aget table c)) hi?)))))))
 
+;; ------------------------------------------------------------- what is needed
+;;
+;; As what a rule can begin with is known from its expression, so are texts it
+;; cannot match without: every text a rule matches in holds each of them. So a
+;; text that lacks one need not be searched for the rule at all — asked once of
+;; the text, not at each index. Never more than the truth: a choice needs only
+;; what all its alternatives do, a repetition that may be of none needs nothing.
+
+(defn- needed
+  "The texts that a text an expression matches in must hold; `known` says what
+  each rule's are. (A look ahead reads the same text: what it must find is held.)"
+  [known e]
+  (cond
+    (string? e) (if (zero? (count e)) #{} #{e})
+    (keyword? e) (if (built-in e) #{} (get known e #{}))
+    :else
+    (let [args (rest e)]
+      (case (first e)
+        :cat (into #{} (mapcat #(needed known %)) args)
+        :alt (let [each (map #(needed known %) args)]
+               (into #{} (filter (fn [x] (every? #(contains? % x) each))) (first each)))
+        :+ (needed known (first args))
+        :repeat (if (pos? (nth args 1)) (needed known (first args)) #{})
+        :& (needed known (first args))
+        :as (needed known (second args))
+        ;; (:* :? may match nothing; :! finds nothing; a class or a text in any
+        ;; case is no one text)
+        #{}))))
+
+(defn- needs-of
+  "What each rule needs: from nothing known, what the definitions add until they
+  add no more (a rule that calls itself needs what its way out does)."
+  [rules]
+  (loop [known {}]
+    (let [more (into {} (for [[r e] rules] [r (needed known e)]))]
+      (if (= more known) known (recur more)))))
+
 (defn- keeping
   "The rules that may keep something: one with an [:as …] in it, or that calls one
   that may. A match of any other has no captures to gather."
@@ -387,7 +424,7 @@
 ;; the host's (a rule is entered at every line and every character of a text, and
 ;; finding it must cost next to nothing): by the keyword on the JVM, by the
 ;; keyword's text in JavaScript.
-(deftype Grammar [table source])
+(deftype Grammar [table source needing])
 
 (defn grammar
   "A grammar ready to match with, from a map of rule name -> expression. Throws
@@ -406,7 +443,7 @@
               :let [entered (object-array [f (guard (get begins r)) (contains? keeps r)])]]
         #?(:clj (.put ^java.util.HashMap table r entered)
            :cljs (unchecked-set table (.-fqn ^cljs.core/Keyword r) entered)))
-      (Grammar. table rules))))
+      (Grammar. table rules (needs-of rules)))))
 
 ;; -------------------------------------------------------------------- matching
 
@@ -417,6 +454,16 @@
   (or #?(:clj (.get ^java.util.HashMap (.-table ^Grammar g) rule)
          :cljs (when (keyword? rule) (unchecked-get (.-table ^Grammar g) (.-fqn rule))))
       (throw (ex-info (str "no rule " (pr-str rule) " in this grammar") {:rule rule}))))
+
+(defn needs
+  "The texts a rule cannot match without, in order: a text that does not hold
+  every one of them holds no match of the rule, at any index — which is asked of a
+  text once, where trying the rule is asked at every index.
+
+    (peg/needs g :pair)   ;=> [\"=\"]"
+  [g rule]
+  (entry g rule)
+  (vec (sort (get (.-needing ^Grammar g) rule))))
 
 (def ^:private kept-nothing
   "The log of a rule that keeps nothing: read (an alternative marks where it

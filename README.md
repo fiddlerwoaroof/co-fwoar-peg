@@ -46,6 +46,11 @@ ended and what it captured, or `nil`. `matches?` asks whether the whole text
 is the rule. `find` looks for the first place a rule matches; `replace`
 rewrites every match.
 
+`needs` says what a rule cannot match without — the texts that any text it
+matches in must hold, worked out from the rule (`(peg/needs g :pair)` → `["="]`).
+A text that lacks one holds no match at any index: one question of the whole
+text, where trying the rule is a question at every index.
+
 ## Expressions
 
 | Expression | Matches |

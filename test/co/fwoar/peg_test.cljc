@@ -1,7 +1,8 @@
 (ns co.fwoar.peg-test
   "co.fwoar.peg: patterns as data, matched at an index. Runs on the JVM and on node,
   with the same expectations."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [co.fwoar.peg :as peg]))
 
 (def words
@@ -162,6 +163,34 @@
     (is (= {:start 3 :end 6 :caps {}} (peg/find g :word "12 abc 34")))
     (is (= "12 [abc] 34 [d]" (peg/replace g :word "12 abc 34 d" (fn [{:keys [text]}] (str "[" text "]")))))
     (is (= "12 34" (peg/replace g :word "12 34" (constantly "x"))) "nothing to replace: the text as it was")))
+
+(deftest what-a-rule-cannot-match-without
+  ;; known from the rule: a text lacking one of these holds no match of it
+  (let [g (peg/grammar {:word   [:+ [:in ["a" "z"]]]
+                        :pair   [:cat :word "=" :word]
+                        :email  [:cat :word "@" :word [:+ [:cat "." :word]]]
+                        :either [:alt [:cat "a" "=" "b"] [:cat "c" "=" "d"]]
+                        :maybe  [:cat [:? "!"] [:* "-"] [:repeat "+" 0 2] :word]
+                        :twice  [:cat [:repeat "ab" 2 nil] [:as :k ";"]]
+                        :ahead  [:cat [:& [:cat :word ":"]] :word [:! "#"]]
+                        :case   [:cat [:ci "pre"] ">"]
+                        :nested [:alt "x" [:cat "(" :nested ")"]]
+                        :deep   [:cat "[" :nested "]"]})]
+    (is (= [] (peg/needs g :word)) "a class is no one text")
+    (is (= ["="] (peg/needs g :pair)))
+    (is (= ["." "@"] (peg/needs g :email)))
+    (is (= ["="] (peg/needs g :either)) "only what every alternative needs")
+    (is (= [] (peg/needs g :maybe)) "what may be absent is not needed")
+    (is (= [";" "ab"] (peg/needs g :twice)))
+    (is (= [":"] (peg/needs g :ahead)) "what a look ahead must find is in the text; what it must not is nothing")
+    (is (= [">"] (peg/needs g :case)))
+    (is (= [] (peg/needs g :nested)) "a rule that calls itself needs what its way out does")
+    (is (= ["[" "]"] (peg/needs g :deep)))
+    (is (thrown? #?(:clj Exception :cljs js/Error) (peg/needs g :no-such)))
+    ;; and it is so: wherever a rule matches, the text holds what it needs
+    (doseq [[rule text] [[:pair "a=b"] [:email "a@b.c"] [:either "c=d"] [:twice "abab;"] [:ahead "ab:"] [:deep "[((x))]"]]]
+      (is (peg/find g rule text))
+      (is (every? #(str/includes? text %) (peg/needs g rule))))))
 
 (deftest a-run-of-single-characters
   ;; a repetition of one character at a time — a class, any, a text of one
